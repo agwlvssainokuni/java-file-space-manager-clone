@@ -55,6 +55,10 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         @Override public void createLink(Path link, Path existing) throws IOException {
             Files.createLink(link, existing);
         }
+
+        @Override public void delete(Path path) throws IOException {
+            Files.delete(path);
+        }
     };
     private final FileSpaces spaces;
     private final FileOperations operations;
@@ -73,6 +77,7 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
     interface FileOperations {
         void atomicMove(Path source, Path target) throws IOException;
         void createLink(Path link, Path existing) throws IOException;
+        void delete(Path path) throws IOException;
     }
 
     private void checkOpen() {
@@ -544,7 +549,7 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         operations.atomicMove(temp, target);
     }
 
-    private static void cleanup(@Nullable Path path, Throwable failure) {
+    private void cleanup(@Nullable Path path, Throwable failure) {
         if (path != null && Files.exists(path, NOFOLLOW)) {
             try {
                 removeTree(path);
@@ -554,11 +559,11 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         }
     }
 
-    private static void removeTree(Path path) throws IOException {
+    private void removeTree(Path path) throws IOException {
         Files.walkFileTree(path, new SimpleFileVisitor<>() {
             @Override public java.nio.file.FileVisitResult visitFile(Path file, BasicFileAttributes attr)
                     throws IOException {
-                Files.delete(file);
+                operations.delete(file);
                 return java.nio.file.FileVisitResult.CONTINUE;
             }
             @Override public java.nio.file.FileVisitResult postVisitDirectory(Path dir, IOException error)
@@ -566,7 +571,7 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
                 if (error != null) {
                     throw error;
                 }
-                Files.delete(dir);
+                operations.delete(dir);
                 return java.nio.file.FileVisitResult.CONTINUE;
             }
         });

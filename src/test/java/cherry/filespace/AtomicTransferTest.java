@@ -25,7 +25,9 @@ import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AtomicTransferTest {
@@ -45,7 +48,8 @@ class AtomicTransferTest {
     void initialize() {
         fileSpaces = FileSpaces.initialize(new FileSpacesConfig(
                 List.of(new BaseDirectory("app", base)),
-                List.of(SpaceDefinition.function("A", "app", "A")), List.of()));
+                List.of(SpaceDefinition.function("A", "app", "A"),
+                        SpaceDefinition.temp("app", "temp")), List.of()));
         root = base.resolve("A");
     }
 
@@ -56,6 +60,10 @@ class AtomicTransferTest {
 
         @Override public void createLink(Path link, Path existing) throws IOException {
             Files.createLink(link, existing);
+        }
+
+        @Override public void delete(Path path) throws IOException {
+            Files.delete(path);
         }
     }
 
@@ -96,6 +104,58 @@ class AtomicTransferTest {
         }
         assertArrayEquals(new byte[] {1}, Files.readAllBytes(root.resolve("target")));
         assertNoStaging();
+    }
+
+    @Test
+    void closeTriesEveryTemporarySpaceAndReportsAllFailures() throws Exception {
+        Path tempRoot = base.resolve("temp");
+        Set<Path> failingRoots = new HashSet<>();
+        var failing = new DefaultFileSpaceManager(fileSpaces, new RealOperations() {
+            @Override public void delete(Path path) throws IOException {
+                if (failingRoots.contains(path)) {
+                    throw new IOException("injected temp deletion failure");
+                }
+                super.delete(path);
+            }
+        });
+        TempSpace trackedFirst = failing.createTempSpace();
+        TempSpace trackedSecond = failing.createTempSpace();
+        TempSpace trackedThird = failing.createTempSpace();
+        failingRoots.add(tempRoot.resolve(trackedFirst.id()));
+        failingRoots.add(tempRoot.resolve(trackedSecond.id()));
+        Path finalFirst = tempRoot.resolve(trackedFirst.id());
+        Path finalThird = tempRoot.resolve(trackedThird.id());
+        var error = assertThrows(SpaceIoException.class, failing::close);
+        assertEquals(1, error.getSuppressed().length);
+        assertTrue(Files.exists(finalFirst));
+        assertTrue(Files.exists(tempRoot.resolve(trackedSecond.id())));
+        assertFalse(Files.exists(finalThird));
+        failing.close();
+        assertThrows(SpaceAccessDeniedException.class, failing::createTempSpace);
+    }
+
+    @Test
+    void reportsCleanupFailureAsSuppressedOnWriteFailure() throws Exception {
+        var operations = new RealOperations() {
+            @Override public void atomicMove(Path source, Path target) throws IOException {
+                throw new IOException("injected move failure");
+            }
+
+            @Override public void delete(Path path) throws IOException {
+                if (path.getFileName().toString().startsWith(".filespace-tmp-")) {
+                    throw new IOException("injected cleanup failure");
+                }
+                super.delete(path);
+            }
+        };
+        try (FileSpaceManager manager = new DefaultFileSpaceManager(fileSpaces, operations)) {
+            ScopedValue.where(ExecutionContext.FUNCTION_ID, "A").run(() -> {
+                SpaceIoException error = assertThrows(SpaceIoException.class,
+                        () -> manager.write(manager.currentSpace().path("target"), new byte[] {1}, true));
+                assertEquals(1, error.getSuppressed().length);
+                assertEquals("injected cleanup failure", error.getSuppressed()[0].getMessage());
+            });
+        }
     }
 
     @Test
