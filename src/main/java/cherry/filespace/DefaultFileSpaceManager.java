@@ -22,6 +22,7 @@ import cherry.filespace.config.TransferAction;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
@@ -46,12 +47,32 @@ import org.jspecify.annotations.Nullable;
 
 final class DefaultFileSpaceManager implements FileSpaceManager {
     private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
+    private static final FileOperations DEFAULT_OPERATIONS = new FileOperations() {
+        @Override public void atomicMove(Path source, Path target) throws IOException {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+        }
+
+        @Override public void createLink(Path link, Path existing) throws IOException {
+            Files.createLink(link, existing);
+        }
+    };
     private final FileSpaces spaces;
+    private final FileOperations operations;
     private final Map<String, Path> temps = new HashMap<>();
     private boolean closed;
 
     DefaultFileSpaceManager(FileSpaces spaces) {
+        this(spaces, DEFAULT_OPERATIONS);
+    }
+
+    DefaultFileSpaceManager(FileSpaces spaces, FileOperations operations) {
         this.spaces = spaces;
+        this.operations = Objects.requireNonNull(operations);
+    }
+
+    interface FileOperations {
+        void atomicMove(Path source, Path target) throws IOException;
+        void createLink(Path link, Path existing) throws IOException;
     }
 
     private void checkOpen() {
@@ -157,7 +178,11 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
     }
 
     private static SpaceIoException io(SpacePath path, IOException cause) {
-        return new SpaceIoException("ファイル操作に失敗しました: " + path, cause);
+        SpaceIoException error = new SpaceIoException("ファイル操作に失敗しました: " + path, cause);
+        for (Throwable suppressed : cause.getSuppressed()) {
+            error.addSuppressed(suppressed);
+        }
+        return error;
     }
 
     @Override
@@ -241,6 +266,8 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
             }
             entries.sort(Comparator.comparing(e -> e.path().fileName()));
             return List.copyOf(entries);
+        } catch (UncheckedIOException e) {
+            throw io(directory, Objects.requireNonNull(e.getCause()));
         } catch (IOException e) {
             throw io(directory, e);
         }
@@ -315,7 +342,7 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
             temp = path.resolveSibling(SpacePathSupport.TEMP_PREFIX + UUID.randomUUID());
             Files.write(temp, data, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW);
             if (overwrite) {
-                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE);
+                operations.atomicMove(temp, path);
             } else {
                 publish(temp, path, false);
             }
@@ -364,7 +391,12 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         Space to = target.space();
         String suffix = ": " + source + " -> " + target;
         for (Space space : List.of(from, to)) {
-            if ((space instanceof TempSpace || space instanceof SharedSpace) && !own(space)) {
+            if (space instanceof TempSpace && !own(space)) {
+                throw denied(space, suffix);
+            }
+        }
+        for (Space space : List.of(from, to)) {
+            if (space instanceof SharedSpace && !own(space)) {
                 throw denied(space, suffix);
             }
         }
@@ -394,14 +426,14 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         if (move && from.equals(root(source.space()))) {
             throw new SpaceAccessDeniedException("領域ルートは移動できません: " + source);
         }
-        Path to = resolve(target);
-        if (to.startsWith(from)) {
-            throw new InvalidSpacePathException("送信先が送信元の配下です: " + target);
-        }
         try {
             BasicFileAttributes attr = Files.readAttributes(from, BasicFileAttributes.class, NOFOLLOW);
             if (attr.isSymbolicLink()) {
                 throw new SpaceAccessDeniedException("リンクは転送できません: " + source);
+            }
+            Path to = resolve(target);
+            if (to.startsWith(from)) {
+                throw new InvalidSpacePathException("送信先が送信元の配下です: " + target);
             }
             if (Files.exists(to, NOFOLLOW)) {
                 throw new FileAlreadyExistsException(to.toString());
@@ -410,10 +442,18 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
             if (move) {
                 scanTree(from, source);
                 try {
-                    Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+                    operations.atomicMove(from, to);
                     return;
                 } catch (AtomicMoveNotSupportedException e) {
-                    copyStaged(from, to, source);
+                    try {
+                        copyStaged(from, to, source);
+                    } catch (IOException failure) {
+                        SpaceIoException error = new SpaceIoException("宛先には何も作っていません: " + target, failure);
+                        for (Throwable suppressed : failure.getSuppressed()) {
+                            error.addSuppressed(suppressed);
+                        }
+                        throw error;
+                    }
                     try {
                         removeTree(from);
                     } catch (IOException failure) {
@@ -456,7 +496,7 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         });
     }
 
-    private static void copyStaged(Path from, Path to, SpacePath logical) throws IOException {
+    private void copyStaged(Path from, Path to, SpacePath logical) throws IOException {
         Path temp = to.resolveSibling(SpacePathSupport.TEMP_PREFIX + UUID.randomUUID());
         try {
             Files.walkFileTree(from, new SimpleFileVisitor<>() {
@@ -483,10 +523,10 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         }
     }
 
-    private static void publish(Path temp, Path target, boolean directory) throws IOException {
+    private void publish(Path temp, Path target, boolean directory) throws IOException {
         if (!directory) {
             try {
-                Files.createLink(target, temp);
+                operations.createLink(target, temp);
                 Files.delete(temp);
                 return;
             } catch (FileAlreadyExistsException e) {
@@ -501,7 +541,7 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         if (Files.exists(target, NOFOLLOW)) {
             throw new FileAlreadyExistsException(target.toString());
         }
-        Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
+        operations.atomicMove(temp, target);
     }
 
     private static void cleanup(@Nullable Path path, Throwable failure) {
