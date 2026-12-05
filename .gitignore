@@ -1,0 +1,9 @@
+.gradle/
+build/
+out/
+*.class
+
+# IDE metadata
+.idea/
+*.iml
+.vscode/
