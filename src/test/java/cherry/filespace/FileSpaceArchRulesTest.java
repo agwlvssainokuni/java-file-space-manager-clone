@@ -17,7 +17,9 @@ package cherry.filespace;
 
 import cherry.filespace.archunit.FileSpaceArchRules;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
+import example.ArchitectureCases;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -28,5 +30,20 @@ class FileSpaceArchRulesTest {
         assertTrue(classes.get("example.DirectFileAccess").getDirectDependenciesFromSelf().stream()
                 .anyMatch(dependency -> dependency.getTargetClass().getName().equals("java.nio.file.Files")));
         assertThrows(AssertionError.class, () -> FileSpaceArchRules.NO_DIRECT_FILE_ACCESS.check(classes));
+    }
+
+    @Test
+    void distinguishesPathOperationsFromEscapeAndFileTypes() {
+        ClassFileImporter importer = new ClassFileImporter();
+        for (Class<?> type : new Class<?>[] {ArchitectureCases.FileParameter.class,
+                ArchitectureCases.RealPath.class, ArchitectureCases.ToFile.class}) {
+            AssertionError error = assertThrows(AssertionError.class,
+                    () -> FileSpaceArchRules.NO_DIRECT_FILE_ACCESS.check(importer.importClasses(type)));
+            assertTrue(error.getMessage().contains(type.getName()));
+        }
+        assertDoesNotThrow(() ->
+                FileSpaceArchRules.NO_DIRECT_FILE_ACCESS.check(importer.importClasses(ArchitectureCases.SafePath.class)));
+        assertDoesNotThrow(() ->
+                FileSpaceArchRules.NO_DIRECT_FILE_ACCESS.check(importer.importClasses(FileSpaceArchRules.class)));
     }
 }

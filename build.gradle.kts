@@ -73,6 +73,10 @@ tasks.withType<Test>().configureEach {
 }
 
 tasks.test {
+    doFirst {
+        systemProperty("nullawayProbeClasspath",
+            files(configurations.annotationProcessor, configurations.compileClasspath).asPath)
+    }
     finalizedBy(tasks.jacocoTestReport)
 }
 
@@ -84,9 +88,13 @@ tasks.jacocoTestReport {
     }
 }
 
+jacoco {
+    toolVersion = "0.8.16"
+}
+
 spotless {
     java {
-        target("src/**/*.java")
+        target("src/**/*.java", "src/main/java/**/package-info.java")
         licenseHeaderFile(rootProject.file("LICENSE_HEADER"), "(package |@org\\.jspecify)")
     }
     format("gradle") {
