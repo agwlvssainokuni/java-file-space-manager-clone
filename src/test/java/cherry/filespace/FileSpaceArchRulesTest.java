@@ -29,7 +29,10 @@ class FileSpaceArchRulesTest {
         var classes = new ClassFileImporter().importPackages("example");
         assertTrue(classes.get("example.DirectFileAccess").getDirectDependenciesFromSelf().stream()
                 .anyMatch(dependency -> dependency.getTargetClass().getName().equals("java.nio.file.Files")));
-        assertThrows(AssertionError.class, () -> FileSpaceArchRules.NO_DIRECT_FILE_ACCESS.check(classes));
+        AssertionError error = assertThrows(
+                AssertionError.class, () -> FileSpaceArchRules.NO_DIRECT_FILE_ACCESS.check(classes));
+        assertTrue(error.getMessage().contains("example.DirectFileAccess"));
+        assertTrue(error.getMessage().contains("java.nio.file.Files"));
     }
 
     @Test
@@ -40,6 +43,8 @@ class FileSpaceArchRulesTest {
             AssertionError error = assertThrows(AssertionError.class,
                     () -> FileSpaceArchRules.NO_DIRECT_FILE_ACCESS.check(importer.importClasses(type)));
             assertTrue(error.getMessage().contains(type.getName()));
+            assertTrue(error.getMessage().contains(type == ArchitectureCases.FileParameter.class
+                    ? "java.io.File" : type == ArchitectureCases.ToFile.class ? "toFile" : "toRealPath"));
         }
         assertDoesNotThrow(() ->
                 FileSpaceArchRules.NO_DIRECT_FILE_ACCESS.check(importer.importClasses(ArchitectureCases.SafePath.class)));

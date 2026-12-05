@@ -94,7 +94,8 @@ jacoco {
 
 spotless {
     java {
-        target("src/**/*.java", "src/main/java/**/package-info.java")
+        target("src/**/*.java", "src/main/java/**/package-info.java",
+            "src/test/resources/nullaway-probe/**/*.java")
         licenseHeaderFile(rootProject.file("LICENSE_HEADER"), "(package |@org\\.jspecify)")
     }
     format("gradle") {
