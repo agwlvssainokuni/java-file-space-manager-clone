@@ -1,3 +1,18 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package cherry.filespace;
 
 import cherry.filespace.SpaceEntry.EntryType;
@@ -27,6 +42,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 
 final class DefaultFileSpaceManager implements FileSpaceManager {
     private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
@@ -44,7 +60,7 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         }
     }
 
-    private String currentId() {
+    private @Nullable String currentId() {
         if (!ExecutionContext.FUNCTION_ID.isBound()) {
             return null;
         }
@@ -364,8 +380,9 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         if ((!(from instanceof FunctionSpace) || !(to instanceof FunctionSpace)) && current == null) {
             throw denied(from, suffix);
         }
-        String fromId = from instanceof FunctionSpace ? from.id() : current;
-        String toId = to instanceof FunctionSpace ? to.id() : current;
+        String effectiveId = Objects.requireNonNull(current);
+        String fromId = from instanceof FunctionSpace ? from.id() : effectiveId;
+        String toId = to instanceof FunctionSpace ? to.id() : effectiveId;
         if (!fromId.equals(toId) && !spaces.policy().allows(fromId, toId, action)) {
             throw denied(from, suffix);
         }
@@ -487,7 +504,7 @@ final class DefaultFileSpaceManager implements FileSpaceManager {
         Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
     }
 
-    private static void cleanup(Path path, Throwable failure) {
+    private static void cleanup(@Nullable Path path, Throwable failure) {
         if (path != null && Files.exists(path, NOFOLLOW)) {
             try {
                 removeTree(path);
